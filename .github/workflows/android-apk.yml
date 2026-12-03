@@ -1,0 +1,99 @@
+
+name: MEGZAN Android APK Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Locate MEGZAN ZIP
+        run: |
+          ZIP_FILE="$GITHUB_WORKSPACE/MEGZAN-GITHUB-READY-SOURCE.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: MEGZAN source ZIP not found!"
+            ls -lah
+            exit 1
+          fi
+
+          echo "ZIP file found:"
+          ls -lh "$ZIP_FILE"
+
+      - name: Extract MEGZAN Source
+        run: |
+          mkdir -p /tmp/megzan-source
+          unzip -q "$GITHUB_WORKSPACE/MEGZAN-GITHUB-READY-SOURCE.zip" \
+            -d /tmp/megzan-source
+
+          if [ ! -f /tmp/megzan-source/android/settings.gradle.kts ]; then
+            echo "ERROR: Invalid MEGZAN source structure"
+            exit 1
+          fi
+
+          rsync -a /tmp/megzan-source/ "$GITHUB_WORKSPACE/"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-35
+            build-tools;35.0.0
+            platform-tools
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle Wrapper
+        working-directory: android
+        run: |
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          ./gradlew --version
+
+      - name: Build MEGZAN Debug APK
+        working-directory: android
+        env:
+          OMEGA_BACKEND_URL: ${{ vars.OMEGA_BACKEND_URL || secrets.OMEGA_BACKEND_URL }}
+        run: |
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Verify APK
+        run: |
+          APK_FILE=$(find android/app/build/outputs/apk/debug \
+            -name "*.apk" -print -quit)
+
+          if [ -z "$APK_FILE" ]; then
+            echo "APK NOT FOUND!"
+            exit 1
+          fi
+
+          echo "APK BUILD SUCCESS!"
+          ls -lh "$APK_FILE"
+
+      - name: Upload MEGZAN APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEGZAN-ANDROID-APK
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          
