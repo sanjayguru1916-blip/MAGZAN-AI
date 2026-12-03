@@ -2,24 +2,17 @@ name: Build MEGZAN Android APK
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
 jobs:
   build-apk:
-    name: Build Debug APK
     runs-on: ubuntu-latest
-
-    defaults:
-      run:
-        working-directory: android
 
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      OMEGA_BACKEND_URL: ${{ vars.OMEGA_BACKEND_URL || secrets.OMEGA_BACKEND_URL }}
+      OMEGA_BACKEND_URL: ${{ vars.OMEGA_BACKEND_URL }}
 
     steps:
       - name: Checkout Repository
@@ -32,16 +25,9 @@ jobs:
           java-version: '17'
 
       - name: Locate Android SDK Manager
-        working-directory: .
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          if [ ! -d "$ANDROID_HOME" ]; then
-            echo "Android SDK directory not found"
-            exit 1
-          fi
-
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager 2>/dev/null | head -n 1)
+            -type f -name sdkmanager | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
             echo "sdkmanager not found"
@@ -51,48 +37,78 @@ jobs:
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
 
       - name: Install Android SDK Packages
-        working-directory: .
         run: |
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-
           "$SDKMANAGER" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "platform-tools"
+
+      - name: Extract MEGZAN Source ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 2 -type f \
+            -iname '*.zip' | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Source ZIP not found in repository"
+            exit 1
+          fi
+
+          echo "Found source: $ZIP_FILE"
+          unzip -t "$ZIP_FILE"
+
+          mkdir -p "$RUNNER_TEMP/megzan-source"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/megzan-source"
+
+          ANDROID_DIR=$(dirname "$(find \
+            "$RUNNER_TEMP/megzan-source" \
+            -path '*/android/settings.gradle.kts' \
+            -print -quit)")
+
+          if [ -z "$ANDROID_DIR" ] || [ ! -f "$ANDROID_DIR/gradlew" ]; then
+            echo "Android Gradle project not found"
+            exit 1
+          fi
+
+          echo "ANDROID_DIR=$ANDROID_DIR" >> "$GITHUB_ENV"
+          echo "Android project found: $ANDROID_DIR"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Verify Gradle Wrapper
         run: |
-          test -f gradle/wrapper/gradle-wrapper.jar
-          test -f gradle/wrapper/gradle-wrapper.properties
+          cd "$ANDROID_DIR"
           chmod +x gradlew
+          test -f gradle/wrapper/gradle-wrapper.jar
           ./gradlew --version
 
       - name: Build MEGZAN Debug APK
         run: |
+          cd "$ANDROID_DIR"
           ./gradlew :app:assembleDebug \
             --stacktrace \
             --no-daemon
 
       - name: Verify APK
         run: |
-          APK_FILE=$(find app/build/outputs/apk/debug \
+          APK=$(find "$ANDROID_DIR/app/build/outputs/apk/debug" \
             -maxdepth 1 -name '*.apk' -print -quit)
 
-          if [ -z "$APK_FILE" ]; then
-            echo "APK was not generated"
+          if [ -z "$APK" ]; then
+            echo "APK not generated"
             exit 1
           fi
 
-          ls -lh "$APK_FILE"
+          mkdir -p output
+          cp "$APK" output/MEGZAN-debug.apk
+          ls -lh output/
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MEGZAN-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: output/MEGZAN-debug.apk
           if-no-files-found: error
           retention-days: 14
           
